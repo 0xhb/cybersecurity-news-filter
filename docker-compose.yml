@@ -1,0 +1,11 @@
+services:
+  cybernews-filter:
+    build: .
+    container_name: cybersecurity-news-filter
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+    command: ["--daemon", "--config", "/app/config.yaml"]

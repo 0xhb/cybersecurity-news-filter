@@ -1,0 +1,124 @@
+# ============================================================
+# Cybersecurity News Filter - Configuration
+# Copy this file to config.yaml and customize to your needs.
+# ============================================================
+
+app:
+  # How often to poll sources in --daemon mode (minutes)
+  poll_interval_minutes: 30
+  # Logging level: DEBUG | INFO | WARNING | ERROR
+  log_level: INFO
+  # Path to local SQLite state database
+  database_path: data/cybernews.db
+  # Ignore articles/CVEs older than this many hours (prevents flood on first run)
+  max_item_age_hours: 48
+  # HTTP request timeout for news fetchers (seconds)
+  http_timeout_seconds: 25
+
+ai:
+  # Active provider: openai | gemini | claude | deepseek | openai_compatible
+  provider: gemini
+  # Model name for the chosen provider, e.g.:
+  #   openai:            gpt-4o-mini, gpt-4.1-mini
+  #   gemini:            gemini-2.5-flash, gemini-2.5-pro
+  #   claude:            claude-3-5-haiku-latest, claude-sonnet-4-20250514
+  #   deepseek:          deepseek-chat, deepseek-reasoner
+  #   openai_compatible: llama3.1:8b (Ollama), etc.
+  model: gemini-2.5-flash
+  # Number of items evaluated per LLM API call (saves tokens & latency)
+  batch_size: 8
+  # Lower temperature produces more consistent JSON scoring
+  temperature: 0.1
+  # Timeout per LLM API request (seconds)
+  timeout_seconds: 60
+  # Max retries on transient HTTP/rate-limit errors
+  max_retries: 3
+  # Optional: Only required when provider is "openai_compatible"
+  # base_url: http://localhost:11434/v1
+
+filtering:
+  # Minimum scores (1-10) required to trigger a Telegram notification
+  min_importance: 7
+  min_credibility: 7
+  # Suppress duplicate alerts for the same CVE across different sites (days)
+  cve_cooldown_days: 7
+  # Always notify newly added CISA Known Exploited Vulnerabilities (even if below threshold)
+  always_notify_cisa_kev: true
+  # Lower importance threshold when an item matches your custom watchlist
+  watchlist_min_importance: 5
+  # Your personal tech stack, vendors, or topics of special interest (case-insensitive)
+  watchlist:
+    - "nginx"
+    - "postgresql"
+    - "docker"
+    - "kubernetes"
+    - "openssl"
+    - "fortinet"
+    - "cloudflare"
+  # Items containing any of these phrases in the title are skipped before AI evaluation
+  exclude_keywords:
+    - "webinar"
+    - "sponsored"
+    - "press release"
+    - "hiring"
+
+sources:
+  cisa_kev:
+    enabled: true
+    # Only look at KEV entries added within max_item_age_hours (or fallback days)
+    lookback_days: 7
+
+  nvd:
+    enabled: true
+    # Minimum CVSS v3.x/v4.0 base score to ingest from NVD
+    min_cvss: 8.0
+    max_results: 50
+
+  ghsa:
+    enabled: true
+    # Allowed values: critical, high, medium, low
+    severities:
+      - "critical"
+      - "high"
+    max_results: 30
+
+  rss:
+    - name: "BleepingComputer"
+      url: "https://www.bleepingcomputer.com/feed/"
+      credibility_tier: 2
+      enabled: true
+
+    - name: "The Hacker News"
+      url: "https://feeds.feedburner.com/TheHackersNews"
+      credibility_tier: 2
+      enabled: true
+
+    - name: "Krebs on Security"
+      url: "https://krebsonsecurity.com/feed/"
+      credibility_tier: 1
+      enabled: true
+
+    - name: "SecurityWeek"
+      url: "https://www.securityweek.com/feed/"
+      credibility_tier: 2
+      enabled: true
+
+    - name: "Dark Reading"
+      url: "https://www.darkreading.com/rss.xml"
+      credibility_tier: 2
+      enabled: true
+
+    - name: "SANS ISC Diary"
+      url: "https://isc.sans.edu/rssfeed_full.xml"
+      credibility_tier: 1
+      enabled: true
+
+telegram:
+  # Delivery mode:
+  #   immediate: Send each qualifying alert as its own formatted message
+  #   digest:    Combine multiple alerts from one poll cycle into a single summary message
+  mode: immediate
+  # Delay between consecutive Telegram API calls (seconds) to avoid rate limits
+  delay_between_messages_sec: 1.0
+  # Disable link preview cards for cleaner, more compact messages
+  disable_web_page_preview: true

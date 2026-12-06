@@ -136,3 +136,14 @@ def test_factory_missing_key_raises() -> None:
     cfg = Config(ai=AIConfig(provider="openai", model="gpt-4o-mini"), secrets=SecretsConfig())
     with pytest.raises(AIProviderError, match="OPENAI_API_KEY"):
         create_ai_provider(cfg)
+
+
+def test_compute_retry_delay_respects_429_hints() -> None:
+    r_header = httpx.Response(429, headers={"Retry-After": "12"})
+    assert OpenAICompatibleProvider._compute_retry_delay(r_header, 1) == 12.5
+
+    r_body = httpx.Response(429, text='{"error":{"message":"Please try again in 32.2s."}}')
+    assert OpenAICompatibleProvider._compute_retry_delay(r_body, 1) == pytest.approx(32.7)
+
+    r_500 = httpx.Response(500, text="server error")
+    assert OpenAICompatibleProvider._compute_retry_delay(r_500, 3) == 4.0

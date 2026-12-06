@@ -17,6 +17,7 @@ from src.models import EvaluationResult, NewsItem
 logger = logging.getLogger(__name__)
 
 CODE_FENCE_PATTERN = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+RETRY_IN_SECONDS_PATTERN = re.compile(r"try again in\s+(\d+(?:\.\d+)?)s", re.IGNORECASE)
 
 
 class AIProviderError(RuntimeError):
@@ -33,9 +34,11 @@ def build_system_prompt(filtering: FilteringConfig) -> str:
         "1. importance_score (integer 1-10):\n"
         "   - 9-10: Actively exploited zero-day, CISA KEV addition, widespread unauthenticated RCE/auth bypass, "
         "or major supply-chain/critical-infrastructure breach.\n"
-        "   - 7-8: High-impact CVE (CVSS >= 8) in widely used software, significant ransomware/APT campaign, "
-        "or important security advisory requiring action.\n"
-        "   - 4-6: Moderate vulnerability in niche software, general industry news, policy updates, or routine patches.\n"
+        "   - 7-8: High-impact CVE (CVSS >= 8) in WIDELY DEPLOYED software/infrastructure "
+        "(OS, browsers, firewalls, VPNs, cloud, databases, popular runtimes/frameworks), "
+        "significant ransomware/APT campaign, or important security advisory requiring action.\n"
+        "   - 4-6: Vulnerability in niche/obscure software (even with high CVSS) unless it is actively exploited "
+        "or matches the user's watchlist; general industry news, policy updates, or routine patches.\n"
         "   - 1-3: Marketing fluff, clickbait, opinion pieces, minor bugs, or irrelevant content.\n"
         "2. credibility_score (integer 1-10):\n"
         "   - 9-10: Tier 1 authoritative source (CISA, NVD, GitHub Advisories, vendor advisory, Krebs, SANS) "
@@ -79,7 +82,7 @@ def build_user_payload(items: list[NewsItem]) -> str:
             "source_credibility_tier": item.source_credibility_tier,
             "title": item.title,
             "cve_ids": item.cve_ids,
-            "summary": item.raw_summary,
+            "summary": item.raw_summary[:600],
         }
         for item in items
     ]
@@ -188,7 +191,7 @@ class BaseAIProvider(ABC):
                 status = exc.response.status_code
                 body_preview = exc.response.text[:300]
                 if status in (429, 500, 502, 503, 504) and attempt < attempts:
-                    backoff = 2.0 ** (attempt - 1)
+                    backoff = self._compute_retry_delay(exc.response, attempt)
                     logger.warning(
                         "%s returned HTTP %d (attempt %d/%d); retrying in %.1fs",
                         self.provider_name,
@@ -220,3 +223,18 @@ class BaseAIProvider(ABC):
                 raise AIProviderError(f"{self.provider_name} network error: {exc}") from exc
 
         raise AIProviderError(f"{self.provider_name} failed after {attempts} attempts: {last_exc}")
+
+    @staticmethod
+    def _compute_retry_delay(response: httpx.Response, attempt: int) -> float:
+        """Honor Retry-After header or provider 'try again in Xs' hints on HTTP 429."""
+        if response.status_code == 429:
+            retry_after = response.headers.get("retry-after")
+            if retry_after:
+                try:
+                    return min(max(float(retry_after) + 0.5, 1.0), 65.0)
+                except ValueError:
+                    pass
+            match = RETRY_IN_SECONDS_PATTERN.search(response.text)
+            if match:
+                return min(max(float(match.group(1)) + 0.5, 1.0), 65.0)
+        return float(2.0 ** (attempt - 1))

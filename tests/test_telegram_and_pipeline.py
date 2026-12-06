@@ -160,7 +160,7 @@ async def test_pipeline_end_to_end() -> None:
 
     cfg = Config(
         telegram=TelegramConfig(mode="immediate", delay_between_messages_sec=0.0),
-        secrets=SecretsConfig(telegram_bot_token="tok", telegram_chat_id="123"),
+        secrets=SecretsConfig(telegram_bot_token="123456:mock-token", telegram_chat_id="123"),
     )
 
     fake_ai = _FakeAIProvider(
@@ -194,7 +194,7 @@ async def test_pipeline_end_to_end() -> None:
                 db,
                 fetchers=[_FakeFetcher([item_high, item_noise]), _FailingFetcher()],
                 ai_provider=fake_ai,
-                notifier=TelegramNotifier("tok", "123", cfg.telegram),
+                notifier=TelegramNotifier("123456:mock-token", "123", cfg.telegram),
                 http_client=client,
             )
             stats = await runner.run_once(dry_run=False)

@@ -73,6 +73,29 @@
 
     <!-- MAIN CONTENT -->
     <main class="main">
+      <!-- LIVE POLL PROGRESS BANNER (visible across all views while polling or after completion) -->
+      <div id="poll-banner" class="poll-banner hidden" role="region" aria-label="Poll status">
+        <div class="poll-banner-main">
+          <div class="poll-banner-left">
+            <span id="poll-dot" class="poll-dot running"></span>
+            <span id="poll-stage" class="poll-stage mono">STARTING</span>
+            <span id="poll-message" class="poll-message">Initializing poll...</span>
+          </div>
+          <div class="poll-banner-right">
+            <span id="poll-percent" class="poll-percent mono">0%</span>
+            <span id="poll-elapsed" class="poll-elapsed mono muted">0.0s</span>
+            <button id="btn-poll-details" type="button" class="btn-inline mono">Details ▾</button>
+            <button id="btn-poll-dismiss" type="button" class="btn-inline hidden" title="Dismiss" aria-label="Dismiss poll status">×</button>
+          </div>
+        </div>
+        <div class="poll-progress-track">
+          <div id="poll-progress-fill" class="poll-progress-fill" style="width: 0%"></div>
+        </div>
+        <div id="poll-details" class="poll-details hidden">
+          <div id="poll-log-list" class="poll-log-list mono"></div>
+        </div>
+      </div>
+
       <!-- VIEW 1: THREAT FEED -->
       <section id="view-feed" class="view active">
         <header class="topbar">

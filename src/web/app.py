@@ -48,6 +48,32 @@ def create_app(
     cfg_path = Path(config_path)
     env_file = Path(env_path) if env_path is not None else None
     poll_lock = asyncio.Lock()
+    poll_state: dict[str, Any] = {
+        "running": False,
+        "dry_run": False,
+        "stage": "idle",
+        "percent": 0,
+        "message": "",
+        "started_at": None,
+        "finished_at": None,
+        "elapsed_seconds": 0.0,
+        "logs": [],
+        "stats": None,
+        "error": None,
+    }
+    background_tasks: set[asyncio.Task[Any]] = set()
+
+    def _poll_snapshot() -> dict[str, Any]:
+        snap = dict(poll_state)
+        if snap["started_at"]:
+            start_dt = datetime.fromisoformat(snap["started_at"])
+            end_dt = (
+                datetime.fromisoformat(snap["finished_at"])
+                if snap["finished_at"]
+                else datetime.now(timezone.utc)
+            )
+            snap["elapsed_seconds"] = round(max(0.0, (end_dt - start_dt).total_seconds()), 1)
+        return snap
 
     def _cfg() -> Config:
         return load_config(cfg_path, env_file)
@@ -167,17 +193,89 @@ def create_app(
 
         return {"ok": True, "message": "Alert sent to Telegram."}
 
-    @app.post("/api/poll")
+    @app.get("/api/poll/status")
+    async def get_poll_status() -> dict[str, Any]:
+        return _poll_snapshot()
+
+    @app.post("/api/poll", status_code=202)
     async def trigger_poll(dry_run: bool = Query(default=False)) -> dict[str, Any]:
-        if poll_lock.locked():
+        if poll_lock.locked() or poll_state["running"]:
             raise HTTPException(status_code=409, detail="A poll cycle is already running.")
 
-        async with poll_lock:
-            cfg = _cfg()
-            with _db(cfg) as db:
-                runner = PipelineRunner(cfg, db)
-                stats = await runner.run_once(dry_run=dry_run)
-        return {"ok": True, "dry_run": dry_run, "stats": stats.model_dump(mode="json")}
+        now_iso = datetime.now(timezone.utc).isoformat()
+        poll_state.update(
+            {
+                "running": True,
+                "dry_run": dry_run,
+                "stage": "starting",
+                "percent": 1,
+                "message": f"Initializing {'dry-run ' if dry_run else ''}poll...",
+                "started_at": now_iso,
+                "finished_at": None,
+                "elapsed_seconds": 0.0,
+                "logs": [
+                    {
+                        "ts": now_iso,
+                        "stage": "starting",
+                        "percent": 1,
+                        "message": f"Started {'dry-run ' if dry_run else ''}poll cycle",
+                        "level": "info",
+                    }
+                ],
+                "stats": None,
+                "error": None,
+            }
+        )
+
+        def _on_progress(evt: dict[str, Any]) -> None:
+            ts = datetime.now(timezone.utc).isoformat()
+            poll_state["stage"] = evt["stage"]
+            poll_state["percent"] = evt["percent"]
+            poll_state["message"] = evt["message"]
+            poll_state["logs"].append(
+                {
+                    "ts": ts,
+                    "stage": evt["stage"],
+                    "percent": evt["percent"],
+                    "message": evt["message"],
+                    "level": evt.get("level", "info"),
+                }
+            )
+            if len(poll_state["logs"]) > 100:
+                poll_state["logs"] = poll_state["logs"][-100:]
+
+        async def _execute_poll() -> None:
+            async with poll_lock:
+                try:
+                    cfg = _cfg()
+                    with _db(cfg) as db:
+                        runner = PipelineRunner(cfg, db)
+                        stats = await runner.run_once(dry_run=dry_run, on_progress=_on_progress)
+                    poll_state["stats"] = stats.model_dump(mode="json")
+                    poll_state["stage"] = "completed"
+                    poll_state["percent"] = 100
+                except Exception as exc:
+                    poll_state["stage"] = "failed"
+                    poll_state["error"] = str(exc)
+                    poll_state["message"] = f"Poll failed: {exc}"
+                    poll_state["logs"].append(
+                        {
+                            "ts": datetime.now(timezone.utc).isoformat(),
+                            "stage": "failed",
+                            "percent": poll_state["percent"],
+                            "message": f"Poll failed: {exc}",
+                            "level": "error",
+                        }
+                    )
+                finally:
+                    poll_state["running"] = False
+                    poll_state["finished_at"] = datetime.now(timezone.utc).isoformat()
+
+        task = asyncio.create_task(_execute_poll())
+        background_tasks.add(task)
+        task.add_done_callback(background_tasks.discard)
+
+        return {"ok": True, "status": _poll_snapshot()}
 
     @app.get("/api/settings")
     async def get_settings() -> dict[str, Any]:

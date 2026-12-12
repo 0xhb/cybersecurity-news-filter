@@ -137,3 +137,20 @@ async def test_web_settings_and_sources_roundtrip(tmp_path: Path) -> None:
         r_src_put = await client.put("/api/sources", json=sources)
         assert r_src_put.status_code == 200
         assert (await client.get("/api/sources")).json()["sources"]["cisa_kev"]["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_web_poll_status_idle_and_favicon(tmp_path: Path) -> None:
+    app, _ = _setup_temp_app(tmp_path)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r_status = await client.get("/api/poll/status")
+        assert r_status.status_code == 200
+        data = r_status.json()
+        assert data["running"] is False
+        assert data["stage"] == "idle"
+        assert data["percent"] == 0
+
+        r_fav = await client.get("/favicon.ico")
+        assert r_fav.status_code == 200
+        assert "svg" in r_fav.headers["content-type"]

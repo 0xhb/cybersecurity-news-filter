@@ -304,26 +304,138 @@ $("#feed-watchlist-only").addEventListener("change", (e) => {
 
 $("#btn-refresh-feed").addEventListener("click", loadFeed);
 
-/* --- Trigger Poll / Dry Run --- */
-async function runPoll(dryRun) {
-  const btn = dryRun ? $("#btn-dry-run") : $("#btn-run-poll");
-  const origText = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = dryRun ? "Running Dry Run..." : "Polling...";
-  try {
-    const res = await api(`/api/poll?dry_run=${dryRun}`, { method: "POST" });
-    const s = res.stats;
-    showToast(
-      `${dryRun ? "[Dry Run] " : ""}Fetched ${s.fetched_count} · New ${s.new_count} · Notified ${s.notified_count} · Filtered ${s.filtered_count}`
-    );
-    await loadFeed();
-  } catch (err) {
-    showToast(`Poll error: ${err.message}`, true);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = origText;
+/* --- Trigger Poll / Dry Run with Live Progress & Details --- */
+let pollTimer = null;
+let pollDetailsOpen = false;
+let wasPolling = false;
+
+function renderPollStatus(st) {
+  const banner = $("#poll-banner");
+  const dot = $("#poll-dot");
+  const stageEl = $("#poll-stage");
+  const msgEl = $("#poll-message");
+  const pctEl = $("#poll-percent");
+  const elapsedEl = $("#poll-elapsed");
+  const fill = $("#poll-progress-fill");
+  const dismissBtn = $("#btn-poll-dismiss");
+  const runBtn = $("#btn-run-poll");
+  const dryBtn = $("#btn-dry-run");
+
+  if (!st || st.stage === "idle") {
+    banner.classList.add("hidden");
+    return;
+  }
+
+  banner.classList.remove("hidden");
+
+  const hasErrors = Boolean(st.error || (st.stats && st.stats.errors && st.stats.errors.length > 0));
+  let tone = "running";
+  if (!st.running) {
+    if (st.stage === "failed") tone = "error";
+    else if (hasErrors) tone = "warning";
+    else tone = "success";
+  }
+
+  dot.className = `poll-dot ${tone}`;
+  fill.className = `poll-progress-fill ${tone === "running" ? "" : tone}`;
+  fill.style.width = `${st.percent || 0}%`;
+
+  const prefix = st.dry_run ? "DRY RUN · " : "";
+  stageEl.textContent = `${prefix}${String(st.stage || "running").toUpperCase()}`;
+  msgEl.textContent = st.message || "Working...";
+  pctEl.textContent = `${st.percent || 0}%`;
+  elapsedEl.textContent = `${Number(st.elapsed_seconds || 0).toFixed(1)}s`;
+
+  dismissBtn.classList.toggle("hidden", Boolean(st.running));
+
+  runBtn.disabled = Boolean(st.running);
+  dryBtn.disabled = Boolean(st.running);
+  if (st.running) {
+    runBtn.textContent = st.dry_run ? "Dry Run active..." : `Polling ${st.percent || 0}%...`;
+    dryBtn.textContent = st.dry_run ? `Dry Run ${st.percent || 0}%` : "Dry Run";
+  } else {
+    runBtn.textContent = "▶  Run Poll Now";
+    dryBtn.textContent = "Dry Run";
+  }
+
+  // Render live details log
+  const logList = $("#poll-log-list");
+  const logs = st.logs || [];
+  logList.innerHTML = logs
+    .map((entry) => {
+      const timeStr = (entry.ts || "").slice(11, 19);
+      const stg = String(entry.stage || "info").toUpperCase();
+      return `
+        <div class="poll-log-row ${esc(entry.level || "info")}">
+          <span class="poll-log-ts">${esc(timeStr)}</span>
+          <span class="poll-log-stage">[${esc(stg)}]</span>
+          <span class="poll-log-msg">${esc(entry.message)}</span>
+        </div>
+      `;
+    })
+    .join("");
+  if (pollDetailsOpen) {
+    logList.scrollTop = logList.scrollHeight;
   }
 }
+
+async function pollStatusTick() {
+  try {
+    const st = await api("/api/poll/status");
+    renderPollStatus(st);
+    if (st.running) {
+      wasPolling = true;
+      pollTimer = setTimeout(pollStatusTick, 700);
+    } else {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+      if (wasPolling) {
+        wasPolling = false;
+        if (st.stage === "failed") {
+          showToast(`Poll failed: ${st.error || "Unknown error"}`, true);
+        } else {
+          showToast(st.message || "Poll completed.");
+        }
+        await loadFeed();
+        if (state.view === "sources") {
+          await loadSourcesAndRuns();
+        }
+      }
+    }
+  } catch (err) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+}
+
+async function runPoll(dryRun) {
+  try {
+    const res = await api(`/api/poll?dry_run=${dryRun}`, { method: "POST" });
+    wasPolling = true;
+    renderPollStatus(res.status);
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(pollStatusTick, 600);
+  } catch (err) {
+    showToast(`Poll error: ${err.message}`, true);
+  }
+}
+
+$("#btn-poll-details").addEventListener("click", () => {
+  pollDetailsOpen = !pollDetailsOpen;
+  $("#poll-details").classList.toggle("hidden", !pollDetailsOpen);
+  $("#btn-poll-details").textContent = pollDetailsOpen ? "Details ▴" : "Details ▾";
+  if (pollDetailsOpen) {
+    const logList = $("#poll-log-list");
+    logList.scrollTop = logList.scrollHeight;
+  }
+});
+
+$("#btn-poll-dismiss").addEventListener("click", () => {
+  $("#poll-banner").classList.add("hidden");
+  pollDetailsOpen = false;
+  $("#poll-details").classList.add("hidden");
+  $("#btn-poll-details").textContent = "Details ▾";
+});
 
 $("#btn-run-poll").addEventListener("click", () => runPoll(false));
 $("#btn-dry-run").addEventListener("click", () => runPoll(true));
@@ -605,3 +717,4 @@ $("#add-rss-form").addEventListener("submit", async (e) => {
 /* --- Init --- */
 syncThemeIcon();
 loadFeed();
+pollStatusTick();

@@ -54,6 +54,9 @@ python -m src.main --once
 
 # 5. Run continuously in daemon mode
 python -m src.main --daemon
+
+# 6. Launch the local Web UI (Light & Dark mode) at http://127.0.0.1:8080
+python -m src.main --web
 ```
 
 ## Quickstart (Docker Compose)
@@ -83,6 +86,7 @@ docker compose logs -f
 | `python -m src.main --once --dry-run` | Run full pipeline and print alerts without sending or updating SQLite. |
 | `python -m src.main --test-telegram` | Send a test message to verify Telegram configuration. |
 | `python -m src.main --test-ai` | Send a minimal ping to verify the active AI provider. |
+| `python -m src.main --web` | Start the local Web UI dashboard (Light & Dark mode) on `http://127.0.0.1:8080` (`--host`, `--port`). |
 | `--config PATH` / `--env PATH` | Override default `config.yaml` and `.env` paths. |
 
 ## Documentation

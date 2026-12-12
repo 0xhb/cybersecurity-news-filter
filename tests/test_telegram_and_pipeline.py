@@ -197,7 +197,8 @@ async def test_pipeline_end_to_end() -> None:
                 notifier=TelegramNotifier("123456:mock-token", "123", cfg.telegram),
                 http_client=client,
             )
-            stats = await runner.run_once(dry_run=False)
+            progress_events: list[dict] = []
+            stats = await runner.run_once(dry_run=False, on_progress=progress_events.append)
 
             assert stats.fetched_count == 2
             assert stats.new_count == 2
@@ -207,6 +208,9 @@ async def test_pipeline_end_to_end() -> None:
             assert len(stats.errors) == 1  # From _FailingFetcher (isolated!)
             assert len(sent_payloads) == 1
             assert db.is_cve_in_cooldown("CVE-2026-30001", cooldown_days=7)
+            assert progress_events[0]["stage"] == "starting"
+            assert progress_events[-1]["stage"] == "completed"
+            assert progress_events[-1]["percent"] == 100
 
             # Second run should deduplicate both items cleanly
             stats2 = await runner.run_once(dry_run=False)

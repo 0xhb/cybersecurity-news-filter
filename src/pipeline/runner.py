@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
+from typing import Any
 
 import httpx
 
@@ -101,11 +103,33 @@ class PipelineRunner:
         )
         self._external_client = http_client
 
-    async def run_once(self, *, dry_run: bool = False) -> RunStats:
+    async def run_once(
+        self,
+        *,
+        dry_run: bool = False,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> RunStats:
         """Execute a single fetch -> dedup -> evaluate -> notify cycle."""
         stats = RunStats(
             provider=self.config.ai.provider,
             model=self.config.ai.model,
+        )
+
+        def emit(stage: str, percent: int, message: str, level: str = "info") -> None:
+            if on_progress is not None:
+                on_progress(
+                    {
+                        "stage": stage,
+                        "percent": max(0, min(100, int(percent))),
+                        "message": message,
+                        "level": level,
+                    }
+                )
+
+        emit(
+            "starting",
+            2,
+            f"Starting {'dry-run ' if dry_run else ''}poll across {len(self.fetchers)} sources...",
         )
 
         owns_client = self._external_client is None
@@ -117,11 +141,12 @@ class PipelineRunner:
 
         try:
             # 1. Fetch from all enabled sources concurrently with fault isolation
-            raw_items = await self._fetch_all(client, stats)
+            raw_items = await self._fetch_all(client, stats, emit)
             stats.fetched_count = len(raw_items)
             logger.info("Fetched %d raw items from %d sources", stats.fetched_count, len(self.fetchers))
 
             # 2. Deduplicate & apply deterministic pre-filters
+            emit("deduplicating", 35, f"Deduplicating {stats.fetched_count} fetched items...")
             to_evaluate, suppressed = filter_and_dedup_items(
                 raw_items,
                 self.db,
@@ -132,6 +157,11 @@ class PipelineRunner:
             )
             stats.suppressed_count = len(suppressed)
             stats.new_count = len(to_evaluate)
+            emit(
+                "deduplicating",
+                40,
+                f"Pre-filter complete: {stats.new_count} new items to evaluate, {stats.suppressed_count} suppressed.",
+            )
 
             if not dry_run:
                 for item in suppressed:
@@ -143,6 +173,7 @@ class PipelineRunner:
                 logger.info(
                     "No new items to evaluate (suppressed=%d).", stats.suppressed_count
                 )
+                emit("completed", 100, f"Poll complete — no new items (fetched {stats.fetched_count}, suppressed {stats.suppressed_count}).")
                 return self._finalize(stats, dry_run=dry_run)
 
             logger.info(
@@ -157,17 +188,31 @@ class PipelineRunner:
             system_prompt = build_system_prompt(self.config.filtering)
             evaluations_by_hash: dict[str, EvaluationResult] = {}
             batch_size = self.config.ai.batch_size
+            total_batches = (len(to_evaluate) + batch_size - 1) // batch_size
 
-            for i in range(0, len(to_evaluate), batch_size):
+            for batch_idx, i in enumerate(range(0, len(to_evaluate), batch_size), start=1):
                 batch = to_evaluate[i : i + batch_size]
+                pct_start = 42 + int(((batch_idx - 1) / max(total_batches, 1)) * 43)
+                emit(
+                    "evaluating",
+                    pct_start,
+                    f"Evaluating batch {batch_idx}/{total_batches} ({len(batch)} items) with {self.config.ai.model}...",
+                )
                 try:
                     results = await self.ai_provider.evaluate_batch(batch, system_prompt, client)
                     for res in results:
                         evaluations_by_hash[res.item_hash] = res
+                    pct_done = 42 + int((batch_idx / max(total_batches, 1)) * 43)
+                    emit(
+                        "evaluating",
+                        pct_done,
+                        f"Batch {batch_idx}/{total_batches} scored ({len(results)}/{len(batch)} items).",
+                    )
                 except AIProviderError as exc:
-                    msg = f"AI batch {i // batch_size + 1} failed: {exc}"
+                    msg = f"AI batch {batch_idx} failed: {exc}"
                     logger.error(msg)
                     stats.errors.append(msg)
+                    emit("evaluating", pct_start, msg, level="error")
                     if not dry_run:
                         for item in batch:
                             self.db.update_item_status(item.content_hash, ItemStatus.ERROR)
@@ -195,6 +240,11 @@ class PipelineRunner:
 
             # 5. Deliver Telegram notifications
             if qualifying:
+                emit(
+                    "notifying",
+                    90,
+                    f"{'Previewing' if dry_run else 'Sending'} {len(qualifying)} qualifying alert(s) to Telegram...",
+                )
                 try:
                     notified_items = await self.notifier.send_alerts(
                         qualifying, client, dry_run=dry_run
@@ -209,15 +259,27 @@ class PipelineRunner:
                                 )
                                 for cve in item.cve_ids:
                                     self.db.record_notified_cve(cve, item.source_type)
+                    emit(
+                        "notifying",
+                        96,
+                        f"{'Prepared' if dry_run else 'Sent'} {stats.notified_count} alert(s); {stats.filtered_count} filtered out.",
+                    )
                 except TelegramNotifierError as exc:
                     msg = f"Telegram delivery failed: {exc}"
                     logger.error(msg)
                     stats.errors.append(msg)
+                    emit("notifying", 96, msg, level="error")
                     if not dry_run:
                         for item, evaluation in qualifying:
                             self.db.update_item_evaluation(
                                 item.content_hash, evaluation, ItemStatus.ERROR
                             )
+            else:
+                emit(
+                    "notifying",
+                    95,
+                    f"No items passed thresholds ({stats.filtered_count} filtered out).",
+                )
 
             logger.info(
                 "Cycle complete: fetched=%d new=%d evaluated=%d notified=%d filtered=%d suppressed=%d errors=%d",
@@ -229,29 +291,52 @@ class PipelineRunner:
                 stats.suppressed_count,
                 len(stats.errors),
             )
+            emit(
+                "completed",
+                100,
+                f"Done: {stats.fetched_count} fetched · {stats.new_count} new · {stats.notified_count} notified · {stats.filtered_count} filtered"
+                + (f" · {len(stats.errors)} error(s)" if stats.errors else ""),
+                level="warning" if stats.errors else "success",
+            )
             return self._finalize(stats, dry_run=dry_run)
         finally:
             if owns_client:
                 await client.aclose()
 
     async def _fetch_all(
-        self, client: httpx.AsyncClient, stats: RunStats
+        self,
+        client: httpx.AsyncClient,
+        stats: RunStats,
+        emit: Callable[[str, int, str, str], None],
     ) -> list[NewsItem]:
         if not self.fetchers:
             logger.warning("No news sources are enabled in config.yaml.")
+            emit("fetching", 30, "No news sources enabled in config.yaml.", level="warning")
             return []
 
-        tasks = [fetcher.fetch(client) for fetcher in self.fetchers]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
+        total = len(self.fetchers)
+        completed = 0
         all_items: list[NewsItem] = []
-        for fetcher, outcome in zip(self.fetchers, results):
+
+        async def _run_one(fetcher: BaseFetcher) -> tuple[BaseFetcher, list[NewsItem] | BaseException]:
+            try:
+                return fetcher, await fetcher.fetch(client)
+            except BaseException as exc:
+                return fetcher, exc
+
+        tasks = [asyncio.create_task(_run_one(f)) for f in self.fetchers]
+        for coro in asyncio.as_completed(tasks):
+            fetcher, outcome = await coro
+            completed += 1
+            pct = 5 + int((completed / total) * 28)
             if isinstance(outcome, BaseException):
                 msg = f"Fetcher {fetcher.name} failed: {outcome}"
                 logger.warning(msg)
                 stats.errors.append(msg)
+                emit("fetching", pct, f"[{completed}/{total}] {fetcher.name} failed: {outcome}", level="warning")
             else:
                 all_items.extend(outcome)
+                emit("fetching", pct, f"[{completed}/{total}] {fetcher.name}: {len(outcome)} items")
         return all_items
 
     def _finalize(self, stats: RunStats, *, dry_run: bool) -> RunStats:

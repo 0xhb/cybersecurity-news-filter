@@ -141,9 +141,7 @@ async function loadFeed() {
   try {
     const data = await api(`/api/items?${params}`);
     state.items = data.items;
-    if (state.items.length > 0 && !state.items.some((i) => i.content_hash === state.selectedHash)) {
-      state.selectedHash = state.items[0].content_hash;
-    } else if (state.items.length === 0) {
+    if (state.selectedHash && !state.items.some((i) => i.content_hash === state.selectedHash)) {
       state.selectedHash = null;
     }
     renderFeedList();
@@ -191,20 +189,35 @@ function renderFeedList() {
 
   $$(".feed-row").forEach((row) => {
     row.addEventListener("click", () => {
-      state.selectedHash = row.dataset.hash;
+      state.selectedHash = state.selectedHash === row.dataset.hash ? null : row.dataset.hash;
       renderFeedList();
       renderDetailPane();
     });
   });
 }
 
+function closeDetailPane() {
+  if (!state.selectedHash) return;
+  state.selectedHash = null;
+  renderFeedList();
+  renderDetailPane();
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && state.view === "feed" && state.selectedHash) {
+    closeDetailPane();
+  }
+});
+
 function renderDetailPane() {
   const pane = $("#detail-pane");
   const item = state.items.find((i) => i.content_hash === state.selectedHash);
   if (!item) {
-    pane.innerHTML = `<div class="empty-state">Select an alert from the list to inspect its AI summary and metadata.</div>`;
+    pane.classList.add("hidden");
+    pane.innerHTML = "";
     return;
   }
+  pane.classList.remove("hidden");
   const sev = sevInfo(item.importance_score);
   const ev = item.evaluation || {};
   const cat = (ev.category || item.category || "industry").toUpperCase().replace("_", "-");
@@ -212,10 +225,13 @@ function renderDetailPane() {
   const watches = (ev.watchlist_matches || []).map((w) => `<span class="mono watch-text">#${esc(w)}</span>`).join(" ");
 
   pane.innerHTML = `
-    <div class="detail-eyebrow mono">
-      <span class="sev-col ${sev.cls}" style="width:auto;padding:0"><span class="sev-dot"></span>${sev.full} · ${esc(cat)}</span>
-      ${cves ? `<span class="muted">·</span>${cves}` : ""}
-      ${watches ? `<span class="muted">·</span>${watches}` : ""}
+    <div class="detail-header-row">
+      <div class="detail-eyebrow mono">
+        <span class="sev-col ${sev.cls}" style="width:auto;padding:0"><span class="sev-dot"></span>${sev.full} · ${esc(cat)}</span>
+        ${cves ? `<span class="muted">·</span>${cves}` : ""}
+        ${watches ? `<span class="muted">·</span>${watches}` : ""}
+      </div>
+      <button id="btn-close-detail" type="button" class="detail-close-btn" title="Close details (Esc)" aria-label="Close details">×</button>
     </div>
 
     <div class="detail-title">${esc(cleanDisplayTitle(item.title))}</div>
@@ -264,6 +280,8 @@ function renderDetailPane() {
       ${item.url ? `<a href="${esc(item.url)}" target="_blank" rel="noopener" class="btn btn-ghost">Open Advisory ↗</a>` : ""}
     </div>
   `;
+
+  $("#btn-close-detail").addEventListener("click", closeDetailPane);
 
   $("#btn-resend-tg").addEventListener("click", async () => {
     const btn = $("#btn-resend-tg");

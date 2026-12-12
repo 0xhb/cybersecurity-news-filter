@@ -153,3 +153,12 @@ def load_config(
 
     raw["secrets"] = secrets.model_dump()
     return Config.model_validate(raw)
+
+
+def save_config_yaml(config: Config, config_path: str | Path = "config.yaml") -> None:
+    """Persist non-secret configuration sections back to config.yaml."""
+    payload = config.model_dump(exclude={"secrets"})
+    cfg_file = Path(config_path)
+    cfg_file.parent.mkdir(parents=True, exist_ok=True)
+    with cfg_file.open("w", encoding="utf-8") as f:
+        yaml.safe_dump(payload, f, sort_keys=False, allow_unicode=True)

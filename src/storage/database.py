@@ -248,3 +248,119 @@ class Database:
             (limit,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def list_items(
+        self,
+        *,
+        status: str | None = None,
+        search: str | None = None,
+        watchlist_only: bool = False,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Query stored items for the Web UI with optional status, search, and watchlist filters."""
+        clauses: list[str] = []
+        params: list[Any] = []
+
+        if status and status != "all":
+            clauses.append("status = ?")
+            params.append(status)
+
+        if search:
+            like = f"%{search.strip()}%"
+            clauses.append("(title LIKE ? OR cve_ids_json LIKE ? OR source_name LIKE ? OR raw_summary LIKE ?)")
+            params.extend([like, like, like, like])
+
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = (
+            f"SELECT * FROM items {where} "
+            "ORDER BY COALESCE(importance_score, 0) DESC, published_at DESC LIMIT ?"
+        )
+        params.append(limit)
+        rows = [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            cve_ids = json.loads(row.get("cve_ids_json") or "[]")
+            eval_data = json.loads(row["evaluation_json"]) if row.get("evaluation_json") else None
+            watchlist_matches = (eval_data or {}).get("watchlist_matches", [])
+            if watchlist_only and not watchlist_matches:
+                continue
+            results.append(
+                {
+                    "content_hash": row["content_hash"],
+                    "source_name": row["source_name"],
+                    "source_type": row["source_type"],
+                    "source_credibility_tier": row["source_credibility_tier"],
+                    "title": row["title"],
+                    "url": row["url"],
+                    "published_at": row["published_at"],
+                    "raw_summary": row["raw_summary"],
+                    "cve_ids": cve_ids,
+                    "status": row["status"],
+                    "importance_score": row["importance_score"],
+                    "credibility_score": row["credibility_score"],
+                    "category": row["category"],
+                    "evaluation": eval_data,
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                }
+            )
+        return results
+
+    def get_overview_stats(self) -> dict[str, Any]:
+        """Compute summary counters for the Threat Feed header and filter tabs."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        status_rows = self._conn.execute(
+            "SELECT status, COUNT(*) as cnt FROM items GROUP BY status"
+        ).fetchall()
+        counts = {r["status"]: int(r["cnt"]) for r in status_rows}
+        total = sum(counts.values())
+
+        recent_rows = self._conn.execute(
+            "SELECT source_type, status, evaluation_json FROM items WHERE created_at >= ?",
+            (cutoff,),
+        ).fetchall()
+
+        fetched_24h = len(recent_rows)
+        notified_24h = 0
+        watchlist_24h = 0
+        kev_24h = 0
+        for r in recent_rows:
+            if r["status"] == "notified":
+                notified_24h += 1
+            if r["source_type"] == "cisa_kev":
+                kev_24h += 1
+            if r["evaluation_json"]:
+                try:
+                    ev = json.loads(r["evaluation_json"])
+                    if ev.get("watchlist_matches"):
+                        watchlist_24h += 1
+                except Exception:
+                    pass
+
+        return {
+            "total": total,
+            "counts": {
+                "all": total,
+                "notified": counts.get("notified", 0),
+                "filtered": counts.get("filtered", 0),
+                "suppressed": counts.get("suppressed", 0),
+                "new": counts.get("new", 0),
+                "error": counts.get("error", 0),
+            },
+            "last_24h": {
+                "fetched": fetched_24h,
+                "notified": notified_24h,
+                "watchlist": watchlist_24h,
+                "cisa_kev": kev_24h,
+            },
+        }
+
+    def get_source_counts_24h(self) -> dict[str, int]:
+        """Return number of items ingested per source_name in the last 24 hours."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        rows = self._conn.execute(
+            "SELECT source_name, COUNT(*) as cnt FROM items WHERE created_at >= ? GROUP BY source_name",
+            (cutoff,),
+        ).fetchall()
+        return {r["source_name"]: int(r["cnt"]) for r in rows}

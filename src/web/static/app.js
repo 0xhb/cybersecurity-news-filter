@@ -54,6 +54,17 @@ function relTime(iso) {
   return `${Math.floor(diffSec / 86400)}d ago`;
 }
 
+function cleanDisplayTitle(raw) {
+  let t = String(raw || "");
+  // Strip redundant severity/source prefixes already displayed in structured columns
+  t = t.replace(/^\[(CRITICAL|HIGH|MEDIUM|LOW|CISA KEV)\]\s*/i, "");
+  t = t.replace(/^CVE-\d{4}-\d{4,7}\s*(?:\/\s*GHSA-[a-z0-9-]+)?\s*[:—-]\s*/i, "");
+  t = t.replace(/^GHSA-[a-z0-9-]+\s*[:—-]\s*/i, "");
+  // Clean raw markdown backticks
+  t = t.replace(/`/g, "");
+  return t.trim() || String(raw || "");
+}
+
 function sevInfo(score) {
   const s = Number(score || 0);
   if (s >= 9) return { label: "CRIT", cls: "sev-crit", full: "CRITICAL" };
@@ -95,8 +106,8 @@ async function loadOverview() {
   try {
     const data = await api("/api/overview");
     const { stats, engine } = data;
-    $("#stat-fetched").textContent = stats.last_24h.fetched;
-    $("#stat-notified").textContent = stats.last_24h.notified;
+    $("#stat-total").textContent = stats.total;
+    $("#stat-notified").textContent = stats.counts.notified;
     $("#stat-watchlist").textContent = stats.last_24h.watchlist;
     $("#stat-kev").textContent = stats.last_24h.cisa_kev;
 
@@ -109,6 +120,7 @@ async function loadOverview() {
     $("#nav-sources-count").textContent = engine.enabled_sources;
 
     $("#sb-model").textContent = engine.model;
+    $("#sb-model").title = `${engine.provider} / ${engine.model}`;
     $("#sb-telegram").textContent = engine.telegram_configured ? "Connected" : "Not set";
     $("#sb-telegram").classList.toggle("text-emerald", engine.telegram_configured);
     $("#sb-interval").textContent = `${engine.poll_interval_minutes}m`;
@@ -158,16 +170,17 @@ function renderFeedList() {
           : "";
       const scoreStr = item.importance_score ? `${item.importance_score}/10` : "—";
       const scoreCls = (item.importance_score || 0) >= 9 ? "crit" : "";
+      const displayTitle = cleanDisplayTitle(item.title);
       return `
         <div class="feed-row ${selected}" data-hash="${esc(item.content_hash)}">
           <div class="sev-col mono ${sev.cls}">
             <span class="sev-dot"></span>${sev.label}
           </div>
           <div class="feed-body">
-            <div class="feed-title">${esc(item.title)}</div>
+            <div class="feed-title">${esc(displayTitle)}</div>
             <div class="feed-meta">
               ${cve}${watch}
-              <span>${esc(item.source_name)} · ${relTime(item.published_at)} · ${esc(item.status)}</span>
+              <span>${esc(item.source_name)} · ${relTime(item.published_at)}</span>
             </div>
           </div>
           <div class="feed-score mono ${scoreCls}">${scoreStr}</div>
@@ -205,7 +218,7 @@ function renderDetailPane() {
       ${watches ? `<span class="muted">·</span>${watches}` : ""}
     </div>
 
-    <div class="detail-title">${esc(item.title)}</div>
+    <div class="detail-title">${esc(cleanDisplayTitle(item.title))}</div>
 
     <div class="detail-scores">
       <div class="score-item">
@@ -335,7 +348,7 @@ function renderSettings() {
   $("#set-ai-base-url").value = s.ai.base_url || "";
   $("#field-base-url").classList.toggle("hidden", s.ai.provider !== "openai_compatible");
   $("#set-ai-batch").value = s.ai.batch_size;
-  $("#set-ai-temp").value = s.ai.temperature;
+  $("#set-ai-temp").value = Number(s.ai.temperature).toFixed(1);
 
   $("#set-min-imp").value = s.filtering.min_importance;
   $("#set-min-cred").value = s.filtering.min_credibility;
@@ -517,11 +530,13 @@ function renderSourcesTable() {
         <td class="mono" style="color:${r.tier === 1 ? "var(--accent-text)" : "var(--text-muted)"}">Tier ${r.tier}</td>
         <td class="mono num">${r.count}</td>
         <td class="right">
-          ${r.kind === "rss" ? `<button class="btn-danger-text" data-del-rss="${r.idx}" title="Remove feed">Remove</button>` : ""}
-          <label class="toggle-label">
-            <input type="checkbox" class="toggle-input src-toggle" data-kind="${r.kind}" data-idx="${r.idx ?? ""}" ${r.enabled ? "checked" : ""} />
-            <span class="toggle-track"></span>
-          </label>
+          <div class="actions-cell">
+            ${r.kind === "rss" ? `<button class="btn-danger-subtle" data-del-rss="${r.idx}" title="Remove feed">Remove</button>` : ""}
+            <label class="toggle-label">
+              <input type="checkbox" class="toggle-input src-toggle" data-kind="${r.kind}" data-idx="${r.idx ?? ""}" ${r.enabled ? "checked" : ""} />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
         </td>
       </tr>
     `

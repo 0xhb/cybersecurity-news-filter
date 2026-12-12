@@ -62,6 +62,19 @@ def create_app(
     async def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> Any:
+        from fastapi.responses import Response
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+            '<path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z" '
+            'fill="#0284C7" fill-opacity="0.2" stroke="#38BDF8" stroke-width="2"/>'
+            '<path d="M9 12l2 2 4-4" stroke="#38BDF8" stroke-width="2" '
+            'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        )
+        return Response(content=svg, media_type="image/svg+xml")
+
     @app.get("/api/overview")
     async def get_overview() -> dict[str, Any]:
         cfg = _cfg()

@@ -69,6 +69,23 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Send a minimal ping to verify active AI provider credentials.",
     )
+    mode.add_argument(
+        "--web",
+        action="store_true",
+        help="Start the local CyberFilter Web UI server.",
+    )
+
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Host to bind when running --web (default: 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8080,
+        help="Port to bind when running --web (default: 8080)",
+    )
 
     parser.add_argument(
         "--dry-run",
@@ -157,6 +174,18 @@ async def async_main(argv: list[str] | None = None) -> int:
 
         if args.test_ai:
             return await run_test_ai(config)
+
+        if args.web:
+            import uvicorn
+            from src.web.app import create_app
+
+            app = create_app(config_path=Path(args.config), env_path=Path(args.env))
+            logger.info("Starting CyberFilter Web UI at http://%s:%d", args.host, args.port)
+            server = uvicorn.Server(
+                uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
+            )
+            await server.serve()
+            return 0
 
         if args.daemon:
             return await run_daemon(config, dry_run=args.dry_run)

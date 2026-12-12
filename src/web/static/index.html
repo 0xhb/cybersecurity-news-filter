@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CyberFilter — Cybersecurity News &amp; CVE Triage</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script>
+    (function () {
+      const saved = localStorage.getItem("cyberfilter-theme");
+      const preferred = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", saved || preferred);
+    })();
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z" stroke="currentColor" stroke-width="2"/>
+            <path d="M9 12l2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>CyberFilter</span>
+        </div>
+        <button id="theme-toggle" class="icon-btn" title="Switch Light / Dark theme" aria-label="Toggle theme">
+          <span id="theme-icon">☀</span>
+        </button>
+      </div>
+
+      <nav class="nav" aria-label="Main navigation">
+        <button class="nav-item active" data-view="feed">
+          <span>Threat Feed</span>
+          <span class="nav-count mono" id="nav-notified-count">0</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <span>Settings</span>
+        </button>
+        <button class="nav-item" data-view="sources">
+          <span>Sources &amp; Runs</span>
+          <span class="nav-count mono" id="nav-sources-count">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="sidebar-footer">
+        <div class="status-list">
+          <div class="status-row">
+            <span class="muted">Model</span>
+            <span class="mono status-val" id="sb-model">—</span>
+          </div>
+          <div class="status-row">
+            <span class="muted">Telegram</span>
+            <span class="mono status-val" id="sb-telegram">—</span>
+          </div>
+          <div class="status-row">
+            <span class="muted">Interval</span>
+            <span class="mono status-val" id="sb-interval">—</span>
+          </div>
+        </div>
+        <button id="btn-run-poll" class="btn btn-primary full-width">
+          ▶&nbsp;&nbsp;Run Poll Now
+        </button>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main">
+      <!-- VIEW 1: THREAT FEED -->
+      <section id="view-feed" class="view active">
+        <header class="topbar">
+          <div class="topbar-left">
+            <h1>Threat Feed</h1>
+            <div class="inline-metrics">
+              <span><strong class="mono" id="stat-fetched">0</strong> <span class="muted">fetched</span></span>
+              <span><strong class="mono text-emerald" id="stat-notified">0</strong> <span class="muted">notified</span></span>
+              <span><strong class="mono text-purple" id="stat-watchlist">0</strong> <span class="muted">watchlist</span></span>
+              <span><strong class="mono text-rose" id="stat-kev">0</strong> <span class="muted">CISA KEV</span></span>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <button id="btn-dry-run" class="btn btn-ghost">Dry Run</button>
+            <button id="btn-refresh-feed" class="btn btn-ghost">Refresh</button>
+          </div>
+        </header>
+
+        <div class="toolbar">
+          <div class="tabs" id="status-tabs">
+            <button class="tab" data-status="all">All <span class="mono" id="tab-all">0</span></button>
+            <button class="tab active" data-status="notified">Notified <span class="mono" id="tab-notified">0</span></button>
+            <button class="tab" data-status="filtered">Filtered <span class="mono" id="tab-filtered">0</span></button>
+            <button class="tab" data-status="suppressed">Suppressed <span class="mono" id="tab-suppressed">0</span></button>
+          </div>
+
+          <div class="toolbar-right">
+            <input id="feed-search" type="search" class="input search-input" placeholder="Filter by CVE, vendor, keyword..." />
+            <label class="toggle-label">
+              <span>Watchlist only</span>
+              <input id="feed-watchlist-only" type="checkbox" class="toggle-input" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="split-view">
+          <div class="feed-list" id="feed-list">
+            <div class="empty-state">Loading threat feed...</div>
+          </div>
+          <div class="detail-pane" id="detail-pane">
+            <div class="empty-state">Select an item to inspect its AI analysis.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: SETTINGS -->
+      <section id="view-settings" class="view">
+        <header class="topbar">
+          <h1>Settings</h1>
+          <div class="topbar-actions">
+            <button id="btn-save-settings" class="btn btn-primary">Save Changes</button>
+          </div>
+        </header>
+
+        <div class="doc-container">
+          <!-- AI Provider -->
+          <div class="doc-section">
+            <div class="section-head">
+              <div>
+                <h2>AI Provider</h2>
+                <p class="muted">Choose the LLM engine that scores importance, credibility, and writes summaries.</p>
+              </div>
+              <button id="btn-test-ai" class="btn btn-ghost mono">Test AI Connection</button>
+            </div>
+
+            <div class="segmented" id="provider-segmented">
+              <button type="button" class="seg-btn" data-provider="gemini">Gemini</button>
+              <button type="button" class="seg-btn" data-provider="openai">OpenAI</button>
+              <button type="button" class="seg-btn" data-provider="claude">Claude</button>
+              <button type="button" class="seg-btn" data-provider="deepseek">DeepSeek</button>
+              <button type="button" class="seg-btn" data-provider="openai_compatible">OpenAI-Compatible</button>
+            </div>
+
+            <div class="field-row">
+              <label class="field flex-2">
+                <span>Model</span>
+                <input id="set-ai-model" type="text" class="input mono" placeholder="e.g. gemini-2.5-flash" />
+              </label>
+              <label class="field flex-3" id="field-base-url">
+                <span>Base URL (OpenAI-Compatible)</span>
+                <input id="set-ai-base-url" type="text" class="input mono" placeholder="https://api.groq.com/openai/v1" />
+              </label>
+              <label class="field flex-1">
+                <span>Batch Size</span>
+                <input id="set-ai-batch" type="number" min="1" max="50" class="input mono" />
+              </label>
+              <label class="field flex-1">
+                <span>Temp</span>
+                <input id="set-ai-temp" type="number" min="0" max="2" step="0.1" class="input mono" />
+              </label>
+            </div>
+          </div>
+
+          <!-- Filtering & Noise Control -->
+          <div class="doc-section">
+            <h2>Filtering &amp; Noise Control</h2>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Minimum importance score</div>
+                <div class="muted small">Only alert items scoring at or above this value (1–10)</div>
+              </div>
+              <input id="set-min-imp" type="number" min="1" max="10" class="input mono narrow-input" />
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Minimum credibility score</div>
+                <div class="muted small">Filter out unverified rumors or low-credibility blogs (1–10)</div>
+              </div>
+              <input id="set-min-cred" type="number" min="1" max="10" class="input mono narrow-input" />
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Watchlist importance override</div>
+                <div class="muted small">Lower importance bar when an item matches your stack</div>
+              </div>
+              <input id="set-watch-imp" type="number" min="1" max="10" class="input mono narrow-input" />
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Duplicate CVE cooldown (days)</div>
+                <div class="muted small">Suppress repeated coverage of the same CVE across blogs</div>
+              </div>
+              <input id="set-cve-cooldown" type="number" min="0" max="90" class="input mono narrow-input" />
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Poll interval (minutes)</div>
+                <div class="muted small">Frequency used in daemon mode</div>
+              </div>
+              <input id="set-poll-interval" type="number" min="1" max="1440" class="input mono narrow-input" />
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Always notify CISA KEV</div>
+                <div class="muted small">Auto-escalate newly added Known Exploited Vulnerabilities</div>
+              </div>
+              <label class="toggle-label">
+                <input id="set-always-kev" type="checkbox" class="toggle-input" />
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Watchlist & Exclusions -->
+          <div class="doc-section">
+            <h2>Watchlist &amp; Keyword Exclusions</h2>
+
+            <div class="tag-group">
+              <div class="tag-label">Watchlist</div>
+              <div class="tag-list" id="watchlist-tags"></div>
+              <div class="tag-add-row">
+                <input id="input-add-watchlist" type="text" class="input mono small-input" placeholder="Add vendor or product (e.g. nginx)..." />
+                <button id="btn-add-watchlist" type="button" class="btn btn-ghost">Add</button>
+              </div>
+            </div>
+
+            <div class="tag-group">
+              <div class="tag-label">Exclude Keywords (Pre-AI Filter)</div>
+              <div class="tag-list" id="exclude-tags"></div>
+              <div class="tag-add-row">
+                <input id="input-add-exclude" type="text" class="input mono small-input" placeholder="Add noise keyword (e.g. webinar)..." />
+                <button id="btn-add-exclude" type="button" class="btn btn-ghost">Add</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Telegram Delivery -->
+          <div class="doc-section">
+            <div class="section-head">
+              <div>
+                <h2>Telegram Notifications</h2>
+                <p class="muted" id="tg-status-desc">Configure delivery cadence and verify your Telegram bot connection.</p>
+              </div>
+              <button id="btn-test-telegram" class="btn btn-ghost">Send Test Message</button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Delivery mode</div>
+                <div class="muted small">Send each alert immediately or bundle a cycle into one digest</div>
+              </div>
+              <select id="set-tg-mode" class="input mono medium-input">
+                <option value="immediate">Immediate</option>
+                <option value="digest">Digest</option>
+              </select>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Disable link previews</div>
+                <div class="muted small">Keep Telegram messages compact without web preview cards</div>
+              </div>
+              <label class="toggle-label">
+                <input id="set-tg-preview" type="checkbox" class="toggle-input" />
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: SOURCES & RUNS -->
+      <section id="view-sources" class="view">
+        <header class="topbar">
+          <h1>Sources &amp; Run History</h1>
+          <div class="topbar-actions">
+            <button id="btn-toggle-add-rss" class="btn btn-primary">+ Add RSS Feed</button>
+          </div>
+        </header>
+
+        <div class="table-page">
+          <!-- Inline Add RSS Form (hidden by default) -->
+          <form id="add-rss-form" class="inline-form hidden">
+            <input id="rss-name" type="text" class="input" placeholder="Feed name (e.g. Schneier on Security)" required />
+            <input id="rss-url" type="url" class="input mono flex-2" placeholder="https://example.com/feed/" required />
+            <select id="rss-tier" class="input mono">
+              <option value="1">Tier 1</option>
+              <option value="2" selected>Tier 2</option>
+              <option value="3">Tier 3</option>
+            </select>
+            <button type="submit" class="btn btn-primary">Add</button>
+            <button type="button" id="btn-cancel-rss" class="btn btn-ghost">Cancel</button>
+          </form>
+
+          <div class="table-section">
+            <div class="table-section-head">
+              <h2>Configured Sources</h2>
+              <span class="muted small" id="sources-summary">—</span>
+            </div>
+            <table class="flat-table">
+              <thead>
+                <tr>
+                  <th>SOURCE</th>
+                  <th>ENDPOINT / FILTER</th>
+                  <th>TIER</th>
+                  <th class="num">24H</th>
+                  <th class="right">ACTIVE</th>
+                </tr>
+              </thead>
+              <tbody id="sources-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="table-section">
+            <div class="table-section-head">
+              <h2>Recent Poll Runs</h2>
+              <span class="muted small mono">SQLite telemetry</span>
+            </div>
+            <table class="flat-table">
+              <thead>
+                <tr>
+                  <th>TIMESTAMP</th>
+                  <th>PROVIDER / MODEL</th>
+                  <th>COUNTS</th>
+                  <th class="right">STATUS</th>
+                </tr>
+              </thead>
+              <tbody id="runs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
